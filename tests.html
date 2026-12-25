@@ -1,0 +1,47 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>TN-ERP demo rule tests</title><style>body{font:15px/1.5 "Segoe UI",Arial;margin:30px}.f{color:#a32626;font-weight:700}</style></head><body><h1 id="s"></h1><ol id="o"></ol>
+<script src="engine.js"></script><script src="data.js"></script><script>
+const E=Engine,out=[];let s,S,O,H,U,B,HS;
+const fresh=()=>{s=seedData();const c=(u,co='MT')=>({state:s,user:u,co});S=c('sara');O=c('omar');H=c('hina');U=c('usman');B=c('bilal');HS=c('hina','MS')};
+const t=(n,f)=>{fresh();try{f();out.push([n,''])}catch(e){out.push([n,e.message])}};
+const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(`got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`)};
+const no=(f,re)=>{let m;try{f()}catch(e){m=e.message}if(!m)throw Error('was allowed');if(re&&!re.test(m))throw Error('wrong message: '+m)};
+const L=(id,qty,disc=0)=>{const p=s.products.find(x=>x.id===id);return{productId:id,code:p.code,name:p.name,unit:p.unit,qty,price:p.price,disc,tax:p.tax}};
+const Q=(c,l,x={})=>E.saveQuote(c,{...E.blankQuote(c,'C1'),lines:l,...x});
+const ev=(x={})=>({eventId:'T1',type:'created',version:1,orderId:'W1',customer:{code:'WEB-771',name:'x'},items:[{code:'EXT-DESK',qty:1,price:4500000}],...x});
+const pol=(x={})=>({...E.policy(B),from:E.today(),...x});
+t('SOW 6.5 worked example',()=>{const c=E.calc({lines:[{qty:10,price:100000,disc:10,tax:'STD'}],charges:[{name:'Delivery',amount:50000,tax:'STD'}],advancePct:30},{STD:15,ZERO:0});eq([c.net,c.tax,c.total,c.advance,c.balance],[900000,142500,1092500,327750,764750])});
+t('Quotation discount shares add up exactly',()=>{const c=E.calc({lines:[1,1,1].map(()=>({qty:1,price:3333,disc:0,tax:'STD'})),charges:[],quoteDisc:7},{STD:15});eq(c.lines.reduce((a,l)=>a+l.share,0),c.quoteDisc);eq(c.total,c.net+c.tax)});
+t('Zero-tax lines are not taxed',()=>{const c=E.calc({lines:[{qty:1,price:1000,tax:'ZERO'},{qty:1,price:1000,tax:'STD'}],charges:[]},{STD:15,ZERO:0});eq(c.tax,150)});
+t('Within limits: approved automatically',()=>eq(E.submitQuote(S,Q(S,[L('P2',2,10)]).id).status,'Approved'));
+t('Above limit: needs approval',()=>eq(E.submitQuote(S,Q(S,[L('P2',2,11)]).id).status,'Pending Approval'));
+t('Line and quotation discounts are combined',()=>eq(E.submitQuote(S,Q(S,[L('P2',2,8)],{quoteDisc:8}).id).status,'Pending Approval'));
+t('Above company maximum: blocked',()=>{const q=Q(S,[L('P2',2,30)]);no(()=>E.submitQuote(S,q.id),/blocks/)});
+t('High value needs approval',()=>eq(E.submitQuote(S,Q(S,[L('P2',60)]).id).status,'Pending Approval'));
+t('Changed advance needs approval',()=>eq(E.submitQuote(S,Q(S,[L('P2',1)],{advancePct:0}).id).status,'Pending Approval'));
+t('Representative cannot approve',()=>{const q=Q(O,[L('P2',2,18)]);E.submitQuote(O,q.id);no(()=>E.decide(S,q.id,true),/not found/);no(()=>E.decide(O,q.id,true));eq(q.status,'Pending Approval')});
+t('Manager cannot approve own; another can',()=>{const q=Q(H,[L('P2',2,18)]);E.submitQuote(H,q.id);no(()=>E.decide(H,q.id,true),/own/);eq(s.audit[0].action,'Self-approval denied');E.decide(U,q.id,true);eq(q.status,'Approved')});
+t('Rejection needs a reason',()=>{const q=Q(O,[L('P2',2,18)]);E.submitQuote(O,q.id);no(()=>E.decide(H,q.id,false,''),/reason/)});
+t('Policy change moves drafts, not approved',()=>{const a=Q(S,[L('P2',1)]),d=Q(S,[L('P2',1)]);E.submitQuote(S,a.id);const x=E.view(S,a).calc.total,y=E.view(S,d).calc.total;E.savePolicy(B,pol({taxRate:20}));eq(E.view(S,a).calc.total,x);if(E.view(S,d).calc.total<=y)throw Error('draft unchanged')});
+t('Future policy does not apply yet',()=>{E.savePolicy(B,pol({taxRate:20,from:E.addDays(E.today(),5)}));eq(E.policy(S).taxRate,15)});
+t('Only administrators change policy or products',()=>{no(()=>E.savePolicy(H,pol()));no(()=>E.saveProduct(S,{code:'a',name:'b',price:1}))});
+t('Approved quotation cannot be edited',()=>{const q=Q(S,[L('P2',1)]);E.submitQuote(S,q.id);no(()=>E.saveQuote(S,q),/Draft/)});
+t('Revision keeps the original',()=>{const q=Q(S,[L('P2',1)]);E.submitQuote(S,q.id);const n=E.reviseQuote(S,q.id);eq([q.status,n.status,n.rev,!!q.snapshot,!!n.snapshot],['Superseded','Draft',2,true,false]);no(()=>E.reviseQuote(S,q.id))});
+t('Full path creates one order',()=>{const q=Q(S,[L('P2',1)]);no(()=>E.convertQuote(S,q.id));E.submitQuote(S,q.id);E.sendQuote(S,q.id);no(()=>E.acceptQuote(S,q.id,{person:'x',po:''}));E.acceptQuote(S,q.id,{person:'x',po:'1'});const o=E.convertQuote(S,q.id);eq(o.calc.total,q.snapshot.calc.total);no(()=>E.convertQuote(S,q.id),/already/)});
+t('Expired quotation cannot be sent',()=>{const q=Q(S,[L('P2',1)]);E.submitQuote(S,q.id);q.date=E.addDays(E.today(),-60);no(()=>E.sendQuote(S,q.id),/expired/i)});
+t('Numbers are unique',()=>{const n=Array.from({length:50},()=>Q(S,[L('P2',1)]).no);eq(new Set(n).size,50)});
+t('Company separation',()=>{const q=s.quotes.find(x=>x.co==='MS');no(()=>E.get(H,'quotes',q.id),/not found/);no(()=>E.visible({state:s,user:'omar',co:'MS'},'leads'),/not assigned/);no(()=>Q(HS,[L('P1',1)]))});
+t('Representatives see only their records',()=>{eq(E.visible(O,'quotes').every(q=>q.owner==='omar'),true);eq(E.visible(O,'leads').every(q=>q.owner==='omar'),true)});
+t('Duplicate lead by phone format',()=>no(()=>E.createLead(S,{company:'x',phone:'0302 5550101'}),/duplicate/));
+t('Duplicate check stays in the company',()=>{E.createLead(HS,{company:'x',phone:'+00 302 555 0101'})});
+t('Lead status order enforced',()=>{const l=E.createLead(S,{company:'x',phone:'12345678'});no(()=>E.leadStatus(S,l.id,'Qualified'));no(()=>E.leadStatus(S,l.id,'Lost',''));no(()=>E.convertLead(S,l.id))});
+t('Sample import: 3 ready, 2 duplicate, 2 errors',()=>{const r=E.parseCSV(SAMPLE_CSV),p=E.previewImport(S,r.slice(1),{company:0,contact:1,email:2,phone:3,source:4,notes:5}),n=x=>p.filter(y=>y.state===x).length;eq([n('Ready'),n('Duplicate'),n('Error')],[3,2,2]);const b=s.leads.length;E.commitImport(S,p);eq(s.leads.length-b,3)});
+t('CSV with quotes and line breaks',()=>eq(E.parseCSV('a,b\r\n"x, ""y""","1\n2"\r\n'),[['a','b'],['x, "y"','1\n2']]));
+t('External repeat creates one order',()=>{const n=s.orders.length;E.receive(H,ev());eq(E.receive(H,ev()).result,'Duplicate ignored');eq(E.receive(H,ev({eventId:'T2'})).result,'Duplicate ignored');eq(s.orders.length,n+1)});
+t('External change, late change, cancel',()=>{E.receive(H,ev());eq(E.receive(H,ev({eventId:'T2',type:'updated',version:3,items:[{code:'EXT-DESK',qty:4,price:4500000}]})).result,'Updated');eq(s.orders[0].calc.lines[0].qty,4);eq(E.receive(H,ev({eventId:'T3',type:'updated',version:2})).result,'Held for review');eq(s.orders[0].calc.lines[0].qty,4);E.receive(H,ev({eventId:'T4',type:'cancelled',version:4}));eq(s.orders[0].status,'Cancelled')});
+t('Unknown code waits, then releases once',()=>{const n=s.orders.length;eq(E.receive(H,ev({items:[{code:'ZZ',qty:1,price:5}]})).result,'Exception queue');eq(s.orders.length,n);const x=s.exceptions[0];no(()=>E.resolveException(H,x.id,{items:{}}));E.resolveException(H,x.id,{items:{ZZ:'P1'}});eq(s.orders.length,n+1);no(()=>E.resolveException(H,x.id,{items:{ZZ:'P1'}}))});
+t('Export once only; totals match',()=>{const i=E.exportable(H).map(o=>o.id),w=s.orders.filter(o=>i.includes(o.id)).reduce((a,o)=>a+o.calc.total,0),r=E.exportOrders(H,i);eq(r.export.total,w);no(()=>E.exportOrders(H,i));no(()=>E.exportOrders(S,i))});
+t('Export cells cannot run as formulas',()=>{const o=s.orders[0];o.po='=1+1';if(!E.exportOrders(H,[o.id]).csv.includes(`"'=1+1"`))throw Error('not escaped')});
+t('Order cancel needs a reason',()=>{const o=s.orders.find(x=>x.source==='Quotation');no(()=>E.orderStatus(S,o.id,'Cancelled',''));E.orderStatus(S,o.id,'Processing');E.orderStatus(S,o.id,'Completed');no(()=>E.orderStatus(S,o.id,'Cancelled','x'))});
+const bad=out.filter(x=>x[1]);document.getElementById('s').textContent=`${out.length-bad.length} of ${out.length} passed`;
+document.getElementById('o').innerHTML=out.map(()=>'<li></li>').join('');out.forEach(([n,e],i)=>{const l=document.getElementById('o').children[i];l.textContent=n+(e?': FAILED, '+e:': passed');if(e)l.className='f'});
+</script></body></html>
