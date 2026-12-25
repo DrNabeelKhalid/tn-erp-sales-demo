@@ -2,7 +2,7 @@
 
 A clickable demo of a sales workflow, from lead to quotation, approval, and Sales Order. It runs in the browser with nothing to install.
 
-- **Try it:** open the live link in this repository's About section, or download the files and open `index.html`.
+- **Try it:** open <https://drnabeelkhalid.github.io/tn-erp-sales-demo/>, or download the files and open `index.html`.
 - **Watch it:** [`demo-tour.mp4`](demo-tour.mp4) is a narrated tour of every tab (3 min 37 s).
 - **Follow it:** the Demo guide tab has a 10-minute walkthrough.
 
